@@ -12,3 +12,7 @@ pillow
 psutil
 requests
 prometheus-client
+# fastapi>=0.161 calls opentelemetry._logs.get_logger() with a signature
+# that opentelemetry-api 1.46.0 broke; every request then 500s and Gradio
+# aborts at startup. Remove once a fixed fastapi/opentelemetry release lands.
+opentelemetry-api<1.46

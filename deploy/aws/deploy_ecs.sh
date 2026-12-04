@@ -23,6 +23,9 @@
 #   EXISTING_EXEC_ROLE_NAME - name of a pre-existing ECS execution role to
 #       use instead of creating one (e.g. LabRole on AWS Academy Learner Lab)
 set -euo pipefail
+# Git Bash on Windows rewrites args starting with "/" into Windows paths
+# (e.g. --health-check-path / becomes C:/Program Files/Git/). Disable that.
+export MSYS_NO_PATHCONV=1
 
 : "${HF_TOKEN:?Set HF_TOKEN in your local shell before running this script}"
 AWS_REGION="${AWS_REGION:-us-east-1}"
@@ -84,13 +87,22 @@ fi
 fi
 EXEC_ROLE_ARN=$(aws iam get-role --role-name "${EXEC_ROLE_NAME}" --query Role.Arn --output text)
 
+echo "== Ensuring CloudWatch log group exists =="
+# The managed execution-role policy lacks logs:CreateLogGroup, so
+# awslogs-create-group alone would make tasks fail to start.
+aws logs create-log-group --log-group-name /ecs/genre-api >/dev/null 2>&1 || true
+
 echo "== Registering task definition =="
 sed -e "s|__EXECUTION_ROLE_ARN__|${EXEC_ROLE_ARN}|" \
     -e "s|__IMAGE_URI__|${IMAGE_URI}|" \
     -e "s|__HF_TOKEN_SECRET_ARN__|${HF_SECRET_ARN}|" \
     -e "s|__AWS_REGION__|${AWS_REGION}|" \
     deploy/aws/task-def.template.json > /tmp/genre-api-task-def.json
-aws ecs register-task-definition --cli-input-json file:///tmp/genre-api-task-def.json >/dev/null
+# On Windows (Git Bash) the aws CLI is a native Windows program and can't
+# resolve the MSYS /tmp path, so hand it a Windows-style path via cygpath.
+TASK_DEF_PATH=/tmp/genre-api-task-def.json
+command -v cygpath >/dev/null 2>&1 && TASK_DEF_PATH=$(cygpath -m "${TASK_DEF_PATH}")
+aws ecs register-task-definition --cli-input-json "file://${TASK_DEF_PATH}" >/dev/null
 
 echo "== Ensuring cluster exists =="
 aws ecs describe-clusters --clusters "${CLUSTER_NAME}" --query 'clusters[0].status' --output text 2>/dev/null | grep -q ACTIVE || \
